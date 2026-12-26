@@ -1,29 +1,42 @@
 name: CI
+# Branch pushes are covered by their pull request, so push runs are limited to
+# main and tags. This halves the number of jobs per commit, which matters for
+# the macOS arm64 runners: GitHub cancels a queued job after about 15 minutes
+# when no runner picks it up ("not acquired by Runner of type hosted").
 on:
-  - push
-  - pull_request
+  push:
+    branches: [main]
+    tags: ['*']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
+    if: "!contains(github.event.head_commit.message, 'skip ci')"
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.version == 'pre' }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         version:
-          - 'lts'
           - '1'
+          - 'nightly'
         os:
           - ubuntu-latest
-          - macos-latest
+          - macOS-latest
           - windows-latest
+        # Julia nightly is advisory only, skip it on the scarce macOS runners.
+        exclude:
+          - version: 'nightly'
+            os: macOS-latest
+        # The oldest Julia version allowed by the compat entry in Project.toml.
         include:
-          # oldest Julia version allowed by the compat entry in Project.toml
           - version: 'min'
-            os: ubuntu-latest
-          - version: 'pre'
             os: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -32,4 +45,6 @@ jobs:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
+        continue-on-error: ${{ matrix.version == 'nightly' }}
       - uses: julia-actions/julia-runtest@v1
+        continue-on-error: ${{ matrix.version == 'nightly' }}
